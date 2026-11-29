@@ -1,2 +1,7 @@
+
 gradio
 requests
+pandas
+spaces
+smolagents[toolkit]
+huggingface_hub
