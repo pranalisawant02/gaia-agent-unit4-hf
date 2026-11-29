@@ -3,122 +3,94 @@ import os
 import spaces
 import gradio as gr
 import requests
-import inspect
 import pandas as pd
+
+from agent import BasicAgent
+
 
 # --- Constants ---
 DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
 
 
-# --- Basic Agent Definition ---
-# We will implement our actual GAIA-solving logic here.
-
-class BasicAgent:
-
-    def __init__(self):
-        print("BasicAgent initialized.")
-
-    def __call__(self, question: str) -> str:
-        print(f"Agent received question: {question[:50]}...")
-
-        fixed_answer = "This is a default answer."
-
-        print(f"Agent returning answer: {fixed_answer}")
-        return fixed_answer
-
-
-# --- Fetch Questions, Run Agent and Submit Answers ---
+# --- GAIA Evaluation Function ---
 
 @spaces.GPU(duration=60)
 def run_and_submit_all(profile: gr.OAuthProfile | None):
 
     """
-    Fetches all questions, runs the BasicAgent on them,
-    submits all answers, and displays the results.
+    Fetches GAIA questions, runs the intelligent agent,
+    submits answers and displays evaluation results.
     """
-
-    # --- Determine Hugging Face Space Information ---
 
     space_id = os.getenv("SPACE_ID")
 
-    if profile:
-        username = f"{profile.username}"
-        print(f"User logged in: {username}")
-    else:
-        print("User not logged in.")
-        return "Please Login to Hugging Face with the button.", None
+    # 1. Check Hugging Face Login
+    if not profile:
+        return "Please login to Hugging Face first.", None
 
-    api_url = DEFAULT_API_URL
+    username = profile.username
+    print(f"Logged in user: {username}")
 
-    questions_url = f"{api_url}/questions"
-    submit_url = f"{api_url}/submit"
+    questions_url = f"{DEFAULT_API_URL}/questions"
+    submit_url = f"{DEFAULT_API_URL}/submit"
 
-    # --- 1. Initialize Agent ---
-
+    # 2. Initialize Agent
     try:
         agent = BasicAgent()
+        print("GAIA Agent initialized successfully.")
 
     except Exception as e:
-        print(f"Error initializing agent: {e}")
-        return f"Error initializing agent: {e}", None
+        print(f"Agent initialization failed: {e}")
+        return f"Agent initialization failed: {e}", None
 
     agent_code = (
         f"https://huggingface.co/spaces/{space_id}/tree/main"
+        if space_id
+        else "Local execution"
     )
 
-    print(f"Agent code URL: {agent_code}")
-
-    # --- 2. Fetch Questions ---
-
+    # 3. Fetch GAIA Questions
     print(f"Fetching questions from: {questions_url}")
 
     try:
         response = requests.get(
             questions_url,
-            timeout=15
+            timeout=30
         )
 
         response.raise_for_status()
-
         questions_data = response.json()
 
         if not questions_data:
-            print("Fetched questions list is empty.")
-            return "Fetched questions list is empty or invalid format.", None
+            return "No GAIA questions received.", None
 
-        print(f"Fetched {len(questions_data)} questions.")
-
-    except requests.exceptions.RequestException as e:
-        print(f"Error fetching questions: {e}")
-        return f"Error fetching questions: {e}", None
-
-    except requests.exceptions.JSONDecodeError as e:
-        print(f"Error decoding JSON response: {e}")
-        print(f"Response text: {response.text[:500]}")
-        return f"Error decoding server response: {e}", None
+        print(f"Received {len(questions_data)} questions.")
 
     except Exception as e:
-        print(f"Unexpected error fetching questions: {e}")
-        return f"Unexpected error fetching questions: {e}", None
+        print(f"Question fetching failed: {e}")
+        return f"Unable to fetch questions: {e}", None
 
-    # --- 3. Run Agent on Questions ---
-
+    # 4. Run Agent on Each Question
     results_log = []
     answers_payload = []
 
-    print(f"Running agent on {len(questions_data)} questions...")
-
-    for item in questions_data:
+    for index, item in enumerate(questions_data, start=1):
 
         task_id = item.get("task_id")
         question_text = item.get("question")
 
         if not task_id or question_text is None:
-            print(f"Skipping invalid question: {item}")
             continue
+
+        print(f"\nProcessing question {index}/{len(questions_data)}")
 
         try:
             submitted_answer = agent(question_text)
+
+            submitted_answer = str(submitted_answer).strip()
+
+            if not submitted_answer:
+                submitted_answer = "No answer generated."
 
             answers_payload.append({
                 "task_id": task_id,
@@ -131,9 +103,11 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
                 "Submitted Answer": submitted_answer
             })
 
+            print(f"Answer generated: {submitted_answer}")
+
         except Exception as e:
 
-            print(f"Error running agent on task {task_id}: {e}")
+            print(f"Error processing task {task_id}: {e}")
 
             results_log.append({
                 "Task ID": task_id,
@@ -141,32 +115,24 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
                 "Submitted Answer": f"AGENT ERROR: {e}"
             })
 
+    # 5. Check Generated Answers
     if not answers_payload:
 
-        print("Agent did not produce any answers.")
-
         return (
-            "Agent did not produce any answers to submit.",
+            "Agent could not generate any answers.",
             pd.DataFrame(results_log)
         )
 
-    # --- 4. Prepare Submission ---
+    print(f"Generated {len(answers_payload)} answers.")
 
+    # 6. Prepare Submission
     submission_data = {
         "username": username.strip(),
         "agent_code": agent_code,
         "answers": answers_payload
     }
 
-    status_update = (
-        f"Agent finished. Submitting {len(answers_payload)} "
-        f"answers for user '{username}'..."
-    )
-
-    print(status_update)
-
-    # --- 5. Submit Answers ---
-
+    # 7. Submit Answers to GAIA Evaluation API
     print(f"Submitting answers to: {submit_url}")
 
     try:
@@ -174,7 +140,7 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
         response = requests.post(
             submit_url,
             json=submission_data,
-            timeout=60
+            timeout=120
         )
 
         response.raise_for_status()
@@ -182,105 +148,89 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
         result_data = response.json()
 
         final_status = (
-            f"Submission Successful!\n"
-            f"User: {result_data.get('username')}\n"
-            f"Overall Score: {result_data.get('score', 'N/A')}% "
-            f"({result_data.get('correct_count', '?')}/"
-            f"{result_data.get('total_attempted', '?')} correct)\n"
+            "Submission Successful!\n"
+            f"User: {result_data.get('username', username)}\n"
+            f"Overall Score: {result_data.get('score', 'N/A')}%\n"
+            f"Correct Answers: {result_data.get('correct_count', '?')}/"
+            f"{result_data.get('total_attempted', '?')}\n"
             f"Message: {result_data.get('message', 'No message received.')}"
         )
 
-        print("Submission successful.")
+        print(final_status)
 
-        results_df = pd.DataFrame(results_log)
-
-        return final_status, results_df
+        return final_status, pd.DataFrame(results_log)
 
     except requests.exceptions.HTTPError as e:
 
-        error_detail = (
-            f"Server responded with status {e.response.status_code}."
+        error_message = (
+            f"Submission failed. HTTP status: "
+            f"{e.response.status_code}"
         )
 
         try:
-            error_json = e.response.json()
+            error_message += f"\nDetails: {e.response.json()}"
 
-            error_detail += (
-                f" Detail: {error_json.get('detail', e.response.text)}"
-            )
+        except Exception:
+            error_message += f"\n{e.response.text[:500]}"
 
-        except requests.exceptions.JSONDecodeError:
-            error_detail += f" Response: {e.response.text[:500]}"
-
-        status_message = f"Submission Failed: {error_detail}"
-
-        print(status_message)
-
-        return status_message, pd.DataFrame(results_log)
+        return error_message, pd.DataFrame(results_log)
 
     except requests.exceptions.Timeout:
 
-        status_message = "Submission Failed: The request timed out."
-
-        print(status_message)
-
-        return status_message, pd.DataFrame(results_log)
-
-    except requests.exceptions.RequestException as e:
-
-        status_message = f"Submission Failed: Network error - {e}"
-
-        print(status_message)
-
-        return status_message, pd.DataFrame(results_log)
+        return (
+            "Submission failed: Request timed out.",
+            pd.DataFrame(results_log)
+        )
 
     except Exception as e:
 
-        status_message = f"Unexpected submission error: {e}"
+        return (
+            f"Unexpected submission error: {e}",
+            pd.DataFrame(results_log)
+        )
 
-        print(status_message)
 
-        return status_message, pd.DataFrame(results_log)
-
-
-# --- Build Gradio Interface ---
+# --- Gradio Interface ---
 
 with gr.Blocks() as demo:
 
-    gr.Markdown("# GAIA Agent Evaluation Runner")
+    gr.Markdown("# GAIA Intelligent Agent Evaluation")
 
     gr.Markdown(
         """
-        ## Instructions
+        ### Project: GAIA Question-Solving Agent
 
-        1. Log in to Hugging Face using the login button.
-        2. Click the Run Evaluation & Submit All Answers button.
-        3. The agent fetches GAIA questions.
-        4. The agent generates answers.
-        5. Answers are submitted to the evaluation API.
-        6. The final score and results are displayed.
+        This application uses a tool-enabled AI agent to solve
+        questions from the GAIA benchmark.
+
+        **Workflow:**
+
+        1. Login to Hugging Face.
+        2. Fetch GAIA evaluation questions.
+        3. Run the intelligent agent on each question.
+        4. Generate final answers.
+        5. Submit answers to the evaluation API.
+        6. Display the evaluation score.
 
         ---
-        **Note:** This is the starter implementation.
-        The default agent will be replaced with an intelligent
-        tool-using agent.
         """
     )
 
     gr.LoginButton()
 
     run_button = gr.Button(
-        "Run Evaluation & Submit All Answers"
+        "Run Evaluation & Submit All Answers",
+        variant="primary"
     )
 
     status_output = gr.Textbox(
-        label="Run Status / Submission Result",
-        lines=5,
+        label="Evaluation Status",
+        lines=6,
         interactive=False
     )
 
     results_table = gr.DataFrame(
-        label="Questions and Agent Answers",
+        label="GAIA Questions and Agent Answers",
         wrap=True
     )
 
@@ -297,40 +247,11 @@ with gr.Blocks() as demo:
 
 if __name__ == "__main__":
 
-    print("\n" + "-" * 30 + " App Starting " + "-" * 30)
+    print("Starting GAIA Intelligent Agent...")
 
-    space_host_startup = os.getenv("SPACE_HOST")
-    space_id_startup = os.getenv("SPACE_ID")
+    print(f"SPACE_ID: {os.getenv('SPACE_ID', 'Not found')}")
 
-    if space_host_startup:
-
-        print(f"SPACE_HOST found: {space_host_startup}")
-
-        print(
-            f"Runtime URL: https://{space_host_startup}.hf.space"
-        )
-
-    else:
-        print("SPACE_HOST environment variable not found.")
-
-    if space_id_startup:
-
-        print(f"SPACE_ID found: {space_id_startup}")
-
-        print(
-            f"Repo URL: https://huggingface.co/spaces/{space_id_startup}"
-        )
-
-        print(
-            f"Repo Tree URL: https://huggingface.co/spaces/{space_id_startup}/tree/main"
-        )
-
-    else:
-        print("SPACE_ID environment variable not found.")
-
-    print("-" * 60)
-
-    print("Launching GAIA Agent Evaluation Interface...")
+    print("Launching Gradio interface...")
 
     demo.launch(
         debug=True,
