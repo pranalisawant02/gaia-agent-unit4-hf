@@ -2,6 +2,7 @@
 import os
 import re
 import requests
+import tempfile
 
 from smolagents import (
     CodeAgent,
@@ -9,51 +10,48 @@ from smolagents import (
     DuckDuckGoSearchTool,
     PythonInterpreterTool,
     SpeechToTextTool,
-    VisitWebpageTool,
     tool,
 )
 
-DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
+API_URL = "https://agents-course-unit4-scoring.hf.space"
 
 
 @tool
 def get_gaia_file(task_id: str) -> str:
     """
-    Download the attachment associated with a GAIA task.
+    Download an attachment belonging to a GAIA question.
 
     Args:
-        task_id: The task ID of the GAIA question.
+        task_id: The GAIA task ID.
 
     Returns:
-        Local path of the downloaded file.
+        Local path to the downloaded attachment.
     """
-    url = f"{DEFAULT_API_URL}/files/{task_id}"
-
-    response = requests.get(url, timeout=60)
+    url = f"{API_URL}/files/{task_id}"
+    response = requests.get(url, timeout=45)
 
     if response.status_code == 404:
-        return "ERROR: Attachment is unavailable from the GAIA file endpoint."
+        return "Attachment unavailable from the GAIA API."
 
     response.raise_for_status()
 
     content_type = response.headers.get("Content-Type", "")
-    extension = ".bin"
+    extension = ".mp3"
 
-    if "audio" in content_type:
-        extension = ".mp3"
-    elif "image" in content_type:
+    if "image" in content_type:
         extension = ".png"
     elif "pdf" in content_type:
         extension = ".pdf"
-    elif "spreadsheet" in content_type or "excel" in content_type:
+    elif "spreadsheet" in content_type:
         extension = ".xlsx"
+    elif "audio" in content_type:
+        extension = ".mp3"
 
-    filename = f"/tmp/gaia_{task_id}{extension}"
-
-    with open(filename, "wb") as file:
+    with tempfile.NamedTemporaryFile(
+        suffix=extension, delete=False
+    ) as file:
         file.write(response.content)
-
-    return filename
+        return file.name
 
 
 class BasicAgent:
@@ -78,7 +76,6 @@ class BasicAgent:
             tools=[
                 DuckDuckGoSearchTool(max_results=5),
                 PythonInterpreterTool(),
-                VisitWebpageTool(),
                 get_gaia_file,
                 SpeechToTextTool(),
             ],
@@ -91,33 +88,32 @@ class BasicAgent:
 
     def __call__(self, question: str, task_id=None) -> str:
 
-        print(f"Solving question: {question[:100]}")
-
         attachment_instruction = ""
 
         if task_id:
             attachment_instruction = f"""
-This question has an associated attachment.
-Its task ID is: {task_id}
+The GAIA task ID is: {task_id}
 
-Use get_gaia_file(task_id="{task_id}") to download it.
-If it is audio, use the transcriber tool with the returned local path.
-Read the actual attachment before answering.
-If the file cannot be downloaded, do not invent its contents.
+If the question references an attachment:
+1. Call get_gaia_file("{task_id}").
+2. If a local file path is returned, inspect the file.
+3. For audio, call the transcriber using that local path.
+4. Use the extracted information to answer.
+5. If the attachment is unavailable, do not invent its contents.
 """
 
         prompt = f"""
 You are an expert GAIA benchmark research agent.
 
-Instructions:
-1. Understand the question carefully.
-2. Use web search for factual research.
+1. Understand the question.
+2. Search the web when necessary.
 3. Use Python for calculations.
-4. Download and inspect attachments when required.
-5. Use speech-to-text for audio files.
+4. Use attachments when available.
+5. Transcribe audio when necessary.
 6. Never invent facts.
 7. Follow the exact requested answer format.
-8. Return only the final answer, without explanations.
+
+Return only the final answer, without explanations.
 
 Question:
 {question}
@@ -125,9 +121,10 @@ Question:
 {attachment_instruction}
 """
 
+        print(f"Solving question: {question[:100]}")
+
         try:
             result = self.agent.run(prompt)
-
             answer = str(result).strip()
 
             answer = re.sub(
@@ -141,6 +138,4 @@ Question:
 
         except Exception as e:
             print(f"Agent execution failed: {e}")
-            raise RuntimeError(
-                f"Unable to solve question: {e}"
-            ) from e
+            raise RuntimeError(str(e)) from e
