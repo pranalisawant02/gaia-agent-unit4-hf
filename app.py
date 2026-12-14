@@ -1,5 +1,6 @@
 
 import os
+import spaces
 import gradio as gr
 import requests
 import pandas as pd
@@ -14,27 +15,33 @@ DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
 
 # ---------------- TEST AGENT ----------------
 
+@spaces.GPU(duration=60)
 def test_agent():
 
     try:
+        print("Starting independent agent test...")
+
         agent = BasicAgent()
 
         question = "What is 25 multiplied by 16?"
         answer = agent(question)
 
         return (
-            "Test completed successfully!\n"
+            "Agent test completed!\n\n"
             f"Question: {question}\n"
             f"Agent Answer: {answer}"
         )
 
     except Exception as e:
+
         print(f"Agent test failed: {e}")
+
         return f"Agent test failed:\n{str(e)}"
 
 
 # ---------------- GAIA EVALUATION ----------------
 
+@spaces.GPU(duration=60)
 def run_and_submit_all(profile: gr.OAuthProfile | None):
 
     """
@@ -44,7 +51,8 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
 
     space_id = os.getenv("SPACE_ID")
 
-    # 1. Check login
+    # 1. Check Hugging Face login
+
     if not profile:
         return "Please login to Hugging Face first.", None
 
@@ -53,15 +61,19 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
     print(f"Logged in user: {username}")
 
     # 2. Initialize agent
+
     try:
         agent = BasicAgent()
         print("GAIA Agent initialized successfully.")
 
     except Exception as e:
+
         print(f"Agent initialization failed: {e}")
+
         return f"Agent initialization failed: {e}", None
 
-    # 3. Prepare URLs
+    # 3. Prepare API URLs
+
     questions_url = f"{DEFAULT_API_URL}/questions"
     submit_url = f"{DEFAULT_API_URL}/submit"
 
@@ -71,16 +83,19 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
         else "Local execution"
     )
 
-    # 4. Fetch questions
+    # 4. Fetch GAIA questions
+
     print(f"Fetching questions from: {questions_url}")
 
     try:
+
         response = requests.get(
             questions_url,
             timeout=30
         )
 
         response.raise_for_status()
+
         questions_data = response.json()
 
         if not questions_data:
@@ -89,10 +104,13 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
         print(f"Received {len(questions_data)} questions.")
 
     except Exception as e:
+
         print(f"Question fetching failed: {e}")
+
         return f"Unable to fetch questions: {e}", None
 
     # 5. Solve questions
+
     results_log = []
     answers_payload = []
 
@@ -109,6 +127,7 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
         )
 
         try:
+
             submitted_answer = str(
                 agent(question_text)
             ).strip()
@@ -140,6 +159,7 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
             })
 
     # 6. Check generated answers
+
     if not answers_payload:
 
         return (
@@ -150,13 +170,15 @@ def run_and_submit_all(profile: gr.OAuthProfile | None):
     print(f"Generated {len(answers_payload)} answers.")
 
     # 7. Prepare submission
+
     submission_data = {
         "username": username.strip(),
         "agent_code": agent_code,
         "answers": answers_payload
     }
 
-    # 8. Submit to GAIA API
+    # 8. Submit answers to GAIA API
+
     print(f"Submitting answers to: {submit_url}")
 
     try:
@@ -243,6 +265,7 @@ with gr.Blocks() as demo:
     gr.LoginButton()
 
     # Test section
+
     gr.Markdown("### Step 1: Test Your Agent")
 
     test_button = gr.Button(
@@ -264,6 +287,7 @@ with gr.Blocks() as demo:
     gr.Markdown("---")
 
     # Evaluation section
+
     gr.Markdown("### Step 2: GAIA Benchmark Evaluation")
 
     run_button = gr.Button(
