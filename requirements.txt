@@ -3,5 +3,5 @@ gradio
 requests
 pandas
 spaces
-smolagents[toolkit]
+smolagents[toolkit,openai]
 huggingface_hub
