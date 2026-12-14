@@ -2,6 +2,6 @@
 gradio
 requests
 pandas
-smolagents[toolkit,openai]
+smolagents[toolkit,openai,transformers]
 huggingface_hub
-transformers
+
