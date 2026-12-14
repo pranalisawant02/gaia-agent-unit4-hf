@@ -7,22 +7,19 @@ from smolagents import (
     OpenAIServerModel,
     DuckDuckGoSearchTool,
     PythonInterpreterTool,
+    SpeechToTextTool,
 )
 
 
 class BasicAgent:
 
     def __init__(self):
-
         print("Initializing GAIA Agent...")
 
         api_key = os.environ.get("OPENROUTER_API_KEY")
 
         if not api_key:
-            raise ValueError(
-                "OPENROUTER_API_KEY is missing. "
-                "Add it in Hugging Face Space Secrets."
-            )
+            raise ValueError("OPENROUTER_API_KEY is missing.")
 
         self.model = OpenAIServerModel(
             model_id="openrouter/free",
@@ -32,51 +29,53 @@ class BasicAgent:
             max_tokens=2048,
         )
 
-        self.search_tool = DuckDuckGoSearchTool(
-            max_results=5
-        )
-
-        self.python_tool = PythonInterpreterTool()
-
         self.agent = CodeAgent(
             tools=[
-                self.search_tool,
-                self.python_tool,
+                DuckDuckGoSearchTool(max_results=5),
+                PythonInterpreterTool(),
+                SpeechToTextTool(),
             ],
             model=self.model,
             add_base_tools=False,
-            max_steps=8,
+            max_steps=12,
         )
 
         print("GAIA Agent initialized successfully.")
 
-    def __call__(self, question: str) -> str:
+    def __call__(self, question: str, task_id=None) -> str:
 
         print(f"Solving question: {question[:100]}")
 
-        prompt = f"""
-You are an expert AI research agent solving GAIA benchmark questions.
+        attachment_info = ""
 
-Instructions:
+        if task_id:
+            attachment_info = (
+                f"\nAttached file URL: "
+                f"https://agents-course-unit4-scoring.hf.space/files/{task_id}"
+                "\nIf the question requires the attached audio, use "
+                "the speech-to-text tool to transcribe it."
+            )
+
+        prompt = f"""
+You are an expert GAIA benchmark research agent.
+
 1. Understand the question carefully.
-2. Break complex questions into smaller steps.
-3. Use web search when necessary.
-4. Use Python for calculations and verification.
-5. Do not invent facts.
-6. Follow the exact answer format requested.
+2. Use web search for factual research.
+3. Use Python for calculations.
+4. Use speech-to-text for audio attachments.
+5. Use the attachment whenever the question refers to it.
+6. Never invent missing information.
+7. Follow the exact requested answer format.
 
 Return only the final answer.
-Do not include explanations.
-Avoid unnecessary units or commas in numerical answers.
 
 Question:
 {question}
+{attachment_info}
 """
 
         try:
-
             result = self.agent.run(prompt)
-
             answer = str(result).strip()
 
             answer = re.sub(
@@ -86,16 +85,10 @@ Question:
                 flags=re.IGNORECASE,
             )
 
-            answer = answer.strip().strip('"').strip("'")
-
-            print(f"Final answer: {answer}")
-
-            return answer
+            return answer.strip().strip('"').strip("'")
 
         except Exception as e:
-
             print(f"Agent execution failed: {e}")
-
             raise RuntimeError(
                 f"Unable to solve question: {e}"
             ) from e
