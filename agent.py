@@ -4,44 +4,40 @@ import re
 
 from smolagents import (
     CodeAgent,
-    InferenceClientModel,
+    OpenAIServerModel,
     DuckDuckGoSearchTool,
     PythonInterpreterTool,
 )
 
 
 class BasicAgent:
-    """
-    GAIA question-solving agent using smolagents.
-    """
 
     def __init__(self):
 
         print("Initializing GAIA Agent...")
 
-        # Read Hugging Face token from Space Secrets
-        hf_token = os.environ.get("HF_TOKEN")
+        api_key = os.environ.get("OPENROUTER_API_KEY")
 
-        if not hf_token:
+        if not api_key:
             raise ValueError(
-                "HF_TOKEN secret is missing. "
-                "Add it in Hugging Face Space Settings."
+                "OPENROUTER_API_KEY is missing. "
+                "Add it in Hugging Face Space Secrets."
             )
 
-        # Initialize the LLM
-        self.model = InferenceClientModel(
-            model_id="Qwen/Qwen2.5-Coder-32B-Instruct",
-            token=hf_token,
+        self.model = OpenAIServerModel(
+            model_id="openrouter/free",
+            api_base="https://openrouter.ai/api/v1",
+            api_key=api_key,
+            temperature=0.1,
+            max_tokens=2048,
         )
 
-        # Initialize tools
         self.search_tool = DuckDuckGoSearchTool(
             max_results=5
         )
 
         self.python_tool = PythonInterpreterTool()
 
-        # Create the reasoning agent
         self.agent = CodeAgent(
             tools=[
                 self.search_tool,
@@ -61,29 +57,19 @@ class BasicAgent:
         prompt = f"""
 You are an expert AI research agent solving GAIA benchmark questions.
 
-Your task is to find the correct answer using reasoning and available tools.
-
-INSTRUCTIONS:
-
-1. Understand exactly what the question asks.
+Instructions:
+1. Understand the question carefully.
 2. Break complex questions into smaller steps.
-3. Use web search for factual information when necessary.
-4. Use Python for calculations, data processing and verification.
-5. Cross-check important facts using reliable sources.
-6. Do not invent facts or make unsupported assumptions.
-7. Follow the exact output format requested in the question.
+3. Use web search when necessary.
+4. Use Python for calculations and verification.
+5. Do not invent facts.
+6. Follow the exact answer format requested.
 
-FINAL ANSWER RULES:
+Return only the final answer.
+Do not include explanations.
+Avoid unnecessary units or commas in numerical answers.
 
-- Return only the final answer.
-- Do not include explanations or reasoning.
-- Do not write "FINAL ANSWER:".
-- For numerical answers, avoid units or commas unless requested.
-- For names and places, use the exact requested spelling.
-- For lists, use the requested comma-separated format.
-- Keep the answer as short as possible.
-
-QUESTION:
+Question:
 {question}
 """
 
@@ -93,7 +79,6 @@ QUESTION:
 
             answer = str(result).strip()
 
-            # Remove common answer prefixes if generated
             answer = re.sub(
                 r"^(FINAL ANSWER|Answer)\s*:\s*",
                 "",
