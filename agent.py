@@ -1,6 +1,7 @@
 
 import os
 import re
+import requests
 
 from smolagents import (
     CodeAgent,
@@ -8,7 +9,51 @@ from smolagents import (
     DuckDuckGoSearchTool,
     PythonInterpreterTool,
     SpeechToTextTool,
+    VisitWebpageTool,
+    tool,
 )
+
+DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
+
+
+@tool
+def get_gaia_file(task_id: str) -> str:
+    """
+    Download the attachment associated with a GAIA task.
+
+    Args:
+        task_id: The task ID of the GAIA question.
+
+    Returns:
+        Local path of the downloaded file.
+    """
+    url = f"{DEFAULT_API_URL}/files/{task_id}"
+
+    response = requests.get(url, timeout=60)
+
+    if response.status_code == 404:
+        return "ERROR: Attachment is unavailable from the GAIA file endpoint."
+
+    response.raise_for_status()
+
+    content_type = response.headers.get("Content-Type", "")
+    extension = ".bin"
+
+    if "audio" in content_type:
+        extension = ".mp3"
+    elif "image" in content_type:
+        extension = ".png"
+    elif "pdf" in content_type:
+        extension = ".pdf"
+    elif "spreadsheet" in content_type or "excel" in content_type:
+        extension = ".xlsx"
+
+    filename = f"/tmp/gaia_{task_id}{extension}"
+
+    with open(filename, "wb") as file:
+        file.write(response.content)
+
+    return filename
 
 
 class BasicAgent:
@@ -33,6 +78,8 @@ class BasicAgent:
             tools=[
                 DuckDuckGoSearchTool(max_results=5),
                 PythonInterpreterTool(),
+                VisitWebpageTool(),
+                get_gaia_file,
                 SpeechToTextTool(),
             ],
             model=self.model,
@@ -46,36 +93,41 @@ class BasicAgent:
 
         print(f"Solving question: {question[:100]}")
 
-        attachment_info = ""
+        attachment_instruction = ""
 
         if task_id:
-            attachment_info = (
-                f"\nAttached file URL: "
-                f"https://agents-course-unit4-scoring.hf.space/files/{task_id}"
-                "\nIf the question requires the attached audio, use "
-                "the speech-to-text tool to transcribe it."
-            )
+            attachment_instruction = f"""
+This question has an associated attachment.
+Its task ID is: {task_id}
+
+Use get_gaia_file(task_id="{task_id}") to download it.
+If it is audio, use the transcriber tool with the returned local path.
+Read the actual attachment before answering.
+If the file cannot be downloaded, do not invent its contents.
+"""
 
         prompt = f"""
 You are an expert GAIA benchmark research agent.
 
+Instructions:
 1. Understand the question carefully.
 2. Use web search for factual research.
 3. Use Python for calculations.
-4. Use speech-to-text for audio attachments.
-5. Use the attachment whenever the question refers to it.
-6. Never invent missing information.
+4. Download and inspect attachments when required.
+5. Use speech-to-text for audio files.
+6. Never invent facts.
 7. Follow the exact requested answer format.
-
-Return only the final answer.
+8. Return only the final answer, without explanations.
 
 Question:
 {question}
-{attachment_info}
+
+{attachment_instruction}
 """
 
         try:
             result = self.agent.run(prompt)
+
             answer = str(result).strip()
 
             answer = re.sub(
